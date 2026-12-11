@@ -20,6 +20,15 @@ Hands-free Korean voice assistant for the Claude desktop app.
 1. over_send (Windows program): watches the Claude input box, sends the message, reads replies aloud, and turns the mic back on.
 2. Instructions and skill: rules for how Claude understands and answers voice input.
 
+## Files
+
+- `over_send/over_send.ps1`: the main Windows program (PowerShell). `over_send.py` is the same program in Python; run only one of them.
+- `over_send/start_voice_assistant.ps1` and `.vbs`: auto start launcher (opens the Claude app and runs over_send once).
+- `over_send/over_send_settings.example.json`: example settings. The real file is `%USERPROFILE%\VoiceAssistant\over_send_settings.json`.
+- `instructions/instructions.txt`: project instructions. Fill in the glossary section with your own terms.
+- `skill/voice-assistant/SKILL.md`: the voice-assistant skill. Zip the `voice-assistant` folder to upload it.
+- `docs/`: user guide (Korean, Word).
+
 ## Requirements
 
 - Windows 10 or 11, 8 GB RAM recommended, a microphone (a headset works best), and the Claude desktop app.
@@ -66,6 +75,15 @@ Claude 데스크톱 앱을 손대지 않고 쓰는 한국어 음성비서입니�
 
 1. over_send(윈도우 프로그램): Claude 입력창을 지켜보고 전송하고, 답을 소리로 읽고, 마이크를 다시 켭니다.
 2. 지시문과 스킬: 음성 지시를 어떻게 이해하고 답할지 정한 규칙입니다.
+
+## 파일 구성
+
+- `over_send/over_send.ps1`: 윈도우 프로그램 본체(PowerShell). `over_send.py`는 같은 기능의 파이썬판이며 둘 중 하나만 실행합니다.
+- `over_send/start_voice_assistant.ps1`, `.vbs`: 자동 시작용 실행 파일(Claude 앱을 열고 over_send를 한 번만 실행).
+- `over_send/over_send_settings.example.json`: 설정 예시. 실제 설정 파일은 `%USERPROFILE%\VoiceAssistant\over_send_settings.json`입니다.
+- `instructions/instructions.txt`: 프로젝트 지시문. 사내 용어 사전 부분을 본인 용어로 채워 쓰세요.
+- `skill/voice-assistant/SKILL.md`: voice-assistant 스킬. `voice-assistant` 폴더를 압축해서 올립니다.
+- `docs/`: 사용 가이드 매뉴얼(워드).
 
 ## 필요 사항
 
