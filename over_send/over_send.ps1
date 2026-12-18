@@ -221,11 +221,29 @@ function Stop-Mic($w) {
   if ($mt -and [string]$mt.Current.ToggleState -eq 'On') { $mt.Toggle(); return $true }
   $false
 }
+# 2026-12-18: turn the mic on and check that it really came on; try again up to 3 times.
+# The app sometimes ignores a toggle sent right after reading aloud, and failures used to be silent.
 function Start-Mic($w) {
-  if ($script:micHold) { return }
-  if (Test-MicOn $w) { return }
-  $mt = Get-Mic $w
-  if ($mt) { $mt.Toggle(); Write-Log 'mic toggled' }
+  if ($script:micHold) { return $false }
+  for ($i = 0; $i -lt 3; $i++) {
+    if (Test-MicOn $w) { if ($i -gt 0) { Write-Log ('mic on (try ' + ($i + 1) + ')') }; return $true }
+    $m = $null
+    try { $m = $w.FindFirst($Desc, $micCond) } catch {}
+    if (-not $m) { Write-Log 'mic button not found' }
+    else {
+      try { $m.GetCurrentPattern($PatToggle).Toggle(); Write-Log 'mic toggled' }
+      catch {
+        $e1 = $_.Exception.Message
+        # the button may only offer Invoke in a newer app layout
+        try { $m.GetCurrentPattern($PatInvoke).Invoke(); Write-Log 'mic invoked' }
+        catch { Write-Log ('mic toggle error ' + $e1 + ' / ' + $_.Exception.Message) }
+      }
+    }
+    Start-Sleep -Milliseconds 600
+  }
+  $ok = Test-MicOn $w
+  Write-Log $(if ($ok) { 'mic on' } else { 'mic on failed after 3 tries' })
+  return $ok
 }
 # read a reply aloud; mute the mic while speaking so the voice is not typed into the box.
 # after a message sent by voice, turn the mic on when the reading is done.
@@ -236,10 +254,11 @@ function Invoke-SpeakReply($w, $text) {
   if ($text.Trim() -ne '') {
     try { $tts.Speak($text); Write-Log 'spoke reply' } catch { Write-Log ('tts error ' + $_.Exception.Message) }
   }
+  # keep micAfter: a later reply in the same turn (or the result after a quick first answer) must also
+  # turn the mic back on after it is read. It ends when the voice send is older than $micWaitS.
   try {
-    if ($script:micAfter) { $script:micAfter = $false; Start-Mic $w }
-    elseif ($wasOn) { Start-Mic $w }
-  } catch {}
+    if ($script:micAfter -or $wasOn) { Start-Sleep -Milliseconds 300; [void](Start-Mic $w) }
+  } catch { Write-Log ('mic on error ' + $_.Exception.Message) }
   $script:lastSpoke = Get-Date
 }
 function Update-ReplyState($w) {
@@ -259,6 +278,10 @@ $box = $null; $boxWin = [IntPtr]::Zero; $lastClaudeH = [IntPtr]::Zero
 $last = ''; $since = Get-Date; $sent = ''
 $prevCount = -1; $prevLast = ''; $tick = 0; $prevNames = @()
 $micAfter = $false; $sentAt = Get-Date; $readFull = $false
+# 2026-12-18: after a voice send, every reply read aloud within this many seconds turns the mic back on.
+# (It used to be dropped after 60 s with no reply, so a reply to a long task left the mic off: the app's
+# dictation stops by itself after a quiet minute, and nothing turned it on again after reading.)
+$micWaitS = 900; $nudged = $false
 
 while ($true) {
   Start-Sleep -Milliseconds 200
@@ -299,6 +322,7 @@ while ($true) {
           else { Write-Log 'reading short reply' }
           $readFull = $false
           Invoke-SpeakReply $cw $say
+          $box = $null   # the prompt box element may have been replaced while reading: find it again
           $names = @(Get-ReplyMarkers $cw | ForEach-Object { $_.Current.Name })
         }
         if ($names.Count -ne $prevCount) { Write-Log ('watch replies ' + $prevCount + ' -> ' + $names.Count) }
@@ -308,7 +332,11 @@ while ($true) {
       # no reply within 2 minutes after a voice send: turn the mic back on anyway
       # no reply within 60 s: stop waiting (the mic was already turned on after sending; dictation may have
       # stopped by itself after 1 min of silence, so turn it on only if it is off)
-      if ($micAfter -and ((Get-Date) - $sentAt).TotalSeconds -gt 60 -and $cw) { $micAfter = $false; Write-Log 'no reply in 60 s'; try { Start-Mic $cw } catch {} }
+      if ($micAfter -and -not $nudged -and ((Get-Date) - $sentAt).TotalSeconds -gt 60 -and $cw) {
+        $nudged = $true; Write-Log 'no reply in 60 s, still waiting'
+        try { [void](Start-Mic $cw) } catch { Write-Log ('mic on error ' + $_.Exception.Message) }
+      }
+      if ($micAfter -and ((Get-Date) - $sentAt).TotalSeconds -gt $micWaitS) { $micAfter = $false; Write-Log 'voice send window over' }
       # mic turned on by hand after 마이크 꺼: stop holding it off
       if ($micHold -and $cw -and ($tick % 25 -eq 0) -and (Test-MicOn $cw)) { $micHold = $false; Write-Log 'mic hold off (mic on by hand)' }
     } catch { Write-Log ('watch error ' + $_.Exception.Message) }
@@ -401,7 +429,7 @@ while ($true) {
       $cwm = $AE::FromHandle($h); $micWas = $false
       try { $micWas = Stop-Mic $cwm } catch {}
       try { $tts.Speak($say) } catch {}
-      if ($micWas) { try { Start-Mic $cwm } catch {} }
+      if ($micWas) { try { [void](Start-Mic $cwm) } catch {} }
       $lastSpoke = Get-Date; $last = ''
       continue
     }
@@ -419,7 +447,7 @@ while ($true) {
       $cwm = $AE::FromHandle($h); $micWas = $false
       try { $micWas = Stop-Mic $cwm } catch {}
       try { $tts.Speak($say) } catch {}
-      if ($micWas) { try { Start-Mic $cwm } catch {} }
+      if ($micWas) { try { [void](Start-Mic $cwm) } catch {} }
       $lastSpoke = Get-Date; $last = ''
       continue
     }
@@ -461,7 +489,7 @@ while ($true) {
     Write-Log 'sent ok'
 
     # the reply watcher above reads Claude's answer and turns the mic back on afterwards
-    $micAfter = $true; $sentAt = Get-Date; $readFull = Test-DetailAsk $sent
+    $micAfter = $true; $sentAt = Get-Date; $readFull = Test-DetailAsk $sent; $nudged = $false
     Write-Log ($(if ($readFull) { 'detail ask: will read the whole reply' } else { 'normal ask: short reading' }))
     if ($sent -match $trigMicOff) {
       $micAfter = $false; $micHold = $true
@@ -470,13 +498,13 @@ while ($true) {
     } elseif ($sent -match $trigMicOn) {
       $micHold = $false
       Start-Sleep -Milliseconds 700
-      try { Start-Mic $win } catch {}
+      try { [void](Start-Mic $win) } catch {}
       Write-Log 'mic on (asked)'
     } else {
       # listen again right away, finished or not: Claude may stay silent (unfinished text) or answer
       # with a card that is not read aloud. A reply is still read with the mic muted, then the mic comes back.
       Start-Sleep -Milliseconds 700
-      try { Start-Mic $win } catch {}
+      try { [void](Start-Mic $win) } catch {}
       Write-Log ($(if ($sent -match $trigUnfinished) { 'unfinished, mic on now' } else { 'mic on now' }))
     }
     $box = $null
